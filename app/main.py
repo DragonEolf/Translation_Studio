@@ -79,10 +79,6 @@ class RepairRequest(BaseModel):
     instruction: str = Field(default="", max_length=2000)
 
 
-class ReviseRequest(BaseModel):
-    instruction: str = Field(min_length=1, max_length=10000)
-
-
 def record(row):
     return {column.name: getattr(row, column.name) for column in row.__table__.columns}
 
@@ -90,9 +86,7 @@ def record(row):
 def create_app(
     settings=None,
     provider=None,
-    reasoning=None,
     ocr_provider=None,
-    vision_reviewer=None,
     transliteration_provider=None,
     repair_provider=None,
 ):
@@ -100,9 +94,6 @@ def create_app(
     storage = Storage(settings.studio_data_dir)
     engine, sessions = database(storage.root / "studio.sqlite3")
     fonts = FontRegistry(settings.studio_font_dir)
-    # Legacy repair injection arguments remain unused; selected-region repair
-    # uses the separately configured repair_provider below.
-    reasoning = None
     orchestrator = Orchestrator(
         sessions,
         storage,
@@ -110,7 +101,6 @@ def create_app(
         provider
         or BodhanProvider(settings.bodhan_api_key, settings.studio_provider_attempts),
         fonts,
-        reasoning,
         ocr_provider
         or BodhanOCRProvider(
             settings.bodhan_ocr_api_key or settings.bodhan_api_key,
@@ -327,6 +317,12 @@ def create_app(
                 "rendered_blocks": fitted,
                 "retained_source_blocks": len(active) - fitted,
             }
+            data["mirror_layout"] = any(
+                p.metadata_json.get("mirror_layout", False)
+                for p in session.scalars(
+                    select(Page).where(Page.document_id == document_id)
+                )
+            )
             # Let the page recover a lost translation-submission response without
             # posting the same billable operation again.
             last_job = session.scalar(
@@ -627,14 +623,6 @@ def create_app(
     def replace_translation(block_id: str, body: EditRequest):
         with sessions() as session:
             return edit(session, require(session, Block, block_id), body.text)
-
-    @app.post("/v1/blocks/{block_id}/revise", status_code=202)
-    async def revise(block_id: str, body: ReviseRequest):
-        raise StudioError(
-            "reasoning_disabled",
-            "Automatic revision is disabled. Edit the translation directly.",
-            410,
-        )
 
     @app.post("/v1/documents/{document_id}/review/repair", status_code=202)
     async def repair(document_id: str, body: RepairRequest):

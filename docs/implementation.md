@@ -9,7 +9,7 @@ Isolated single-line groups of 1–3 spans retain their individual boxes; groups
 of 4 or more spans retain the earlier formatted-group path. The deterministic
 policy and its safety boundaries are described in [the layout guide](layout-policy.md).
 Choose **Preserve original layout** to keep
-individual text boxes fixed (`spans`), or **Improve readability** for experimental
+individual text regions anchored (`spans`), or **Improve readability** for experimental
 paragraph reflow with inline formatting (`paragraphs`).
 Both modes can shrink text on dense pages; the readability option is not a
 minimum-font-size guarantee. OCR pages use their existing reconstruction path.
@@ -25,8 +25,33 @@ Native Urdu (`ur`), Arabic-script Kashmiri (`ks`), and Arabic-script Sindhi
 (`sd-Arab`) use RTL paragraph direction and right-aligned ordinary text.
 Centred headings and justified text retain their alignment. The same rule applies
 to fitting, table-cell measurement and final rendering, including rich text.
-Roman-script output remains LTR. Page elements and images retain their positions;
-this basic support does not mirror the page or rearrange columns.
+Roman-script output remains LTR. Native Arabic-script targets automatically use
+mirrored page layout. Text boxes and table cells are reflected
+using `[W-x1, y0, W-x0, y1]`; page graphics and borders are reflected too.
+Digital images move to the opposite side while keeping their pixel orientation.
+Selectable source text and detected OCR regions are restored in readable
+orientation, then translated text is fitted and checked against the mirrored
+reference. Original source coordinates remain unchanged for review and XLIFF.
+
+Mirroring is determined by the target language and script on every translation
+and rerender; there is no UI or API override. Old clients' `mirror_layout` fields
+are ignored. `POST /v1/documents/{id}/render` rerenders saved translations without
+translation or OCR calls. Repeated rendering always starts from `source.pdf`;
+it never mirrors the preceding output again.
+The private `mirrored-source.pdf` reference is regenerated before normal rendering;
+repair uses that reference and transforms accepted styles back to source coordinates.
+
+Mirroring is experimental for scanned pages: graphics are reflected as part of
+the scan and text outside detected OCR regions may appear reversed. Pages with
+nonzero PDF rotation are rejected explicitly; normalize their rotation first.
+
+Some PDFs draw visible letters as raster images but contain an invisible
+searchable text layer. Opacity-zero and invisible text overlapping images are
+detected and routed through OCR, even when visible bullets or other native text
+also exist. Native blocks on those pages are excluded to avoid duplicate content.
+OCR replacements clear the visible pixels and remove the replaced hidden text.
+Earlier digital extractions of these pages fail with `ocr_reinspection_required`;
+upload the source again for fresh OCR rather than rerendering stale geometry.
 
 The page validates file type, empty files and upload size before sending, and
 explains server-side page limits, encrypted/invalid PDFs, OCR access and provider
@@ -167,7 +192,7 @@ Translation requests batch text spans as escaped XML, keeping page boundaries an
 
 Every batch requires well-formed text-only XML, exactly the expected ordered IDs, no extra attributes or unparsed content, nonempty span text, no truncation, and unchanged protected literals in their own spans. XML entities are decoded exactly once. Invalid batches split recursively; single-span fallback retains the existing protected-literal retry behavior. Authentication and transport/provider failures propagate rather than triggering a flood of smaller requests. Each accepted span commits independently; reuse after a restart requires the explicit cache opt-in. Translation metadata records batch IDs and sizes, and each successful batch's token usage is assigned once. Job payloads expose `translation_batch_stats` (batch calls, rejected batches, individual calls, and tokens spent on batch requests); individual calls may internally retry, so these counts are not raw HTTP attempt counts. Structural validation does not establish semantic translation quality.
 
-The block classifier uses font/position heuristics and detects ruled tables through PyMuPDF. Complex tables, formulas, decorative layouts, and semantic translation adjudication are not guaranteed. Failed fitting retains source text and adds manual-review issues. The checker validates rendered text, protected literals, collisions, and pixels outside replacement regions. Issues remain available for manual review. The revise endpoint returns `reasoning_disabled`. Direct text correction is available, including for failed translation blocks.
+The block classifier uses font/position heuristics and detects ruled tables through PyMuPDF. Complex tables, formulas, decorative layouts, and semantic translation adjudication are not guaranteed. Failed fitting retains source text and adds manual-review issues. The checker validates rendered text, protected literals, collisions, and pixels outside replacement regions. Issues remain available for manual review. Direct text correction is available, including for failed translation blocks.
 
 ## Rendering and repair
 
@@ -257,6 +282,39 @@ separately. Existing PDFs require rerendering to receive these changes.
 
 ## Typography consistency and local layout checks
 
+### Adjacent blank-space allocation
+
+After existing fitting, shared flow and typography passes, overflowed or shrunken
+text can borrow nearby blank space. The allocator keeps an internal disjoint pool
+of `X_BLANK_RECT_*` regions; those IDs never enter translated text or provider
+requests. Source boxes and current layouts, images, borders and visible graphics
+are protected. A bounded-resolution pixel check also excludes unrecognized ink,
+including content inside scanned pages. Dark or overly complex backgrounds are
+left for review rather than guessed to be empty.
+
+Each candidate is a complete rectangle adjoining the current text area. It stays
+inside 12 pt page margins and its original table cell or inferred column, with
+minimum gutters and section gaps. The full available rectangle is tested at the
+original base font size first, preserving relative inline sizes. If that fails,
+a bounded search chooses the largest fitting size above the existing size or
+readable floor. Source font size is the ceiling; OCR uses its existing estimated
+ceiling because the original physical font size is unknown.
+
+Successful candidates are compacted and measured again. Only the used wrapping
+area plus a 2 pt spacing buffer is reserved, and leftover blank rectangles are
+split and returned to the pool. Overflowed blocks have priority; other blocks
+cannot claim the same space. The pass makes at most 64 exact measurements per
+page, caps geometry partitioning, and makes no translation/OCR/AI requests.
+Its proposals participate in the normal render/check/rollback transaction.
+
+`layout-report.json` includes `pages[].blank_space` with the blank pool, candidate
+and reserved rectangles, donor portions, original/result font sizes, measurement
+count, elapsed milliseconds and acceptance. Rejected allocations are marked as
+such and their proposed remaining pool is discarded. A rerender recalculates
+space from the original page and current saved translations.
+
+### Typography smoothing
+
 After individual fitting and shared table-cell layout, a local pass compares
 nearby blocks of the same role in the same column/cell. It penalizes differences
 in **relative shrinkage** (`output_size / original_size`), preserving intentional
@@ -297,9 +355,8 @@ provider calls are made in the test suite.
 `request_id`, `region_ids`, and optional `instruction`. A stale snapshot is rejected.
 The job payload exposes `repair_results` and `accepted`; accepted batch details
 are also saved in `repair-report.json`. The default limit is 20 regions per request.
-The legacy per-block revise endpoint still returns `410 reasoning_disabled`;
-historical repair providers live under `benchmarks/legacy/` for regression reproduction
-and are excluded from the installed application.
+Selected-region repair and direct text editing are the supported correction paths.
+The retired per-block revise endpoint has been removed.
 
 ## Job timing
 

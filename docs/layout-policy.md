@@ -72,6 +72,25 @@ errors or loss of a previously fitted translation cause rollback. Font-size
 warnings remain visible when safe repair is not possible. Passing these checks
 is evidence about rendering, not translation accuracy.
 
+## Borrowing adjacent blank space
+
+Overflowed and shrunken translated blocks receive a local blank-space pass after
+the existing flow and typography passes. This does not combine their text or
+alter source boxes. It tests the full eligible adjacent rectangle at the original
+font size, then searches smaller sizes only when necessary. The used wrapping
+area is reserved with a spacing buffer, while disjoint leftovers remain reusable.
+
+The shared pool protects other source/output regions, images, visible ink, cell
+edges, column gutters, section spacing and page margins. Scan canvases are not
+assumed blank: pixels outside recognized text regions are checked. Every expanded
+box must be rectangular and pass the normal rendering checks; a page rollback
+also discards its allocations. Unsupported/rotated text and unavailable fonts
+do not become eligible merely because whitespace exists.
+
+Exact measurements are capped at 64 per page; geometry partitioning is bounded.
+Blank IDs are internal report metadata, never translation tokens. See
+`app/services/blank_space.py` and `tests/test_blank_space.py`.
+
 ## Saved-document compatibility
 
 Fresh translation reconstructs source paragraphs before calling the provider.

@@ -20,14 +20,20 @@ still needs human review.*
 
 ## Features
 
-- **Digital and scanned PDFs:** extract selectable text directly; use Bodhan OCR
-  for image-only pages. Mixed PDFs use the appropriate path for each page.
+- **Digital and scanned PDFs:** extract visible selectable text directly; use
+  Bodhan OCR for image-only pages and image-backed lettering with hidden text
+  layers. Mixed PDFs use the appropriate path for each page.
 - **Indic scripts and RTL text:** bundled Noto fonts, native language labels,
-  script-aware shaping, and basic Urdu, Kashmiri and Sindhi RTL support.
-- **Layout choices:** preserve original text boxes, reflow formatted paragraphs,
+  script-aware shaping, and automatic mirrored page layout for native Urdu,
+  Arabic-script Kashmiri and Arabic-script Sindhi.
+- **Layout choices:** keep text anchored, reflow formatted paragraphs,
   or use the default automatic mode. Source continuation detection, measured
   paragraph flow, shared table-cell fitting and local
   typography passes improve spacing and size consistency where safe.
+- **Reusable blank space:** cramped translations can borrow adjacent empty space
+  and grow toward their original font size, while preserving page margins,
+  columns, cell borders and visible content. Unused space stays available to
+  other regions; failed candidates roll back.
 - **Formatting and literal protection:** retain inline styles and validate
   numbers, identifiers, URLs and translation markup before accepting responses.
 - **Human review:** compare source/output previews, inspect highlighted findings,
@@ -166,7 +172,7 @@ app/
   cli.py                  Repair/rerender an existing document from the command line
 scripts/                  Font setup and documented manual diagnostics
 tests/                    Python tests; mocked browser tests in tests/web/
-benchmarks/               Offline layout suites, optional live evaluations and legacy experiments
+benchmarks/               Offline layout suites and optional live evaluations
 docs/                     Interface image and detailed implementation notes
 fonts/                    Bundled font files and third-party licenses
 TEST EXAMPLES/            22 original/output PDF pairs and batch timing reports
@@ -242,7 +248,10 @@ Useful benchmark guides:
   paper-background replacement are estimates; fine texture is not reconstructed.
 - Translated text can shrink. Typography warnings are review prompts, not a
   guarantee of readability or correctness.
-- RTL support shapes and aligns text; it does not mirror the entire page.
+- Arabic-script targets automatically use mirrored page layout. Other scripts
+  keep the original arrangement; there is no separate mirroring control.
+  Mirroring is experimental for scans; unknown text embedded in scans can still
+  appear reversed. PDF pages with stored rotation must be normalized first.
 - Searchable Indic output uses shaped outlines with a block-level Unicode text
   layer; character-by-character selection may differ from native PDF text.
 - AI repairs can fail, return no change, or be rejected. Passing local checks does

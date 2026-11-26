@@ -45,6 +45,7 @@ Start with the application files for the walkthrough. Supporting files follow. T
 
 - `app/services/__init__.py` — Package initializer; no processing stage.
 - `app/services/ai_repair.py` — Selected-region repair: stage candidates, check them, then publish with backup.
+- `app/services/blank_space.py` — Build and reserve reusable blank rectangles to improve cramped text up to its source font size.
 - `app/services/cancellation.py` — Cooperative cancellation across HTTP awaits and PDF worker threads.
 - `app/services/cell_layout.py` — Shared typography and vertical flow for related paragraphs in table cells.
 - `app/services/column_flow.py` — Bounded dynamic programming for compatible paragraph layout candidates.
@@ -52,6 +53,7 @@ Start with the application files for the walkthrough. Supporting files follow. T
 - `app/services/job_runner.py` — Single-process asynchronous job queue with restart recovery and cancellation.
 - `app/services/layout_policy.py` — Deterministic source-layout policy: confident continuation, otherwise anchoring.
 - `app/services/layout_tools.py` — Shared exact layout measurement for fitting, repairs and final rendering.
+- `app/services/mirrored_layout.py` — Mirror page geometry while preserving readable text and original source coordinates.
 - `app/services/ocr_notation.py` — Convert supported OCR math notation without altering currency or source data.
 - `app/services/ocr_overlaps.py` — Identify ambiguous small math detections overlapping a larger OCR passage.
 - `app/services/paragraph_flow.py` — Share geometry between nearby body paragraphs without combining translations.
@@ -61,6 +63,7 @@ Start with the application files for the walkthrough. Supporting files follow. T
 - `app/services/storage.py` — Local per-document paths and UTF-8 JSON artifact persistence.
 - `app/services/table_alignment.py` — Preserve source-centred table cells using measured, shaped text geometry.
 - `app/services/text_fitter.py` — Resolve script fonts and measure shaped plain or styled text against PDF bounds.
+- `app/services/text_visibility.py` — Detect hidden text over visible image-backed lettering for OCR routing.
 - `app/services/timing.py` — Content-free job timing with UTC timestamps and monotonic durations.
 - `app/services/transliteration.py` — Conservative opt-in replacements in existing translated text and rich runs.
 - `app/services/typography.py` — Bounded local smoothing of relative font scales, never global minimum sizing.
@@ -99,6 +102,7 @@ Start with the application files for the walkthrough. Supporting files follow. T
 - `tests/test_ai_repair.py` — Tests ai repair behavior and regression cases.
 - `tests/test_auto_layout.py` — Tests auto layout behavior and regression cases.
 - `tests/test_batching.py` — Tests batching behavior and regression cases.
+- `tests/test_blank_space.py` — Covers real font restoration, remaining free space, competing regions, content barriers, RTL/scans and rollback.
 - `tests/test_cancellation.py` — Tests cancellation behavior and regression cases.
 - `tests/test_cell_layout.py` — Tests cell layout behavior and regression cases.
 - `tests/test_column_flow.py` — Tests column flow behavior and regression cases.
@@ -123,6 +127,7 @@ Start with the application files for the walkthrough. Supporting files follow. T
 - `tests/test_reconstruction.py` — Tests reconstruction behavior and regression cases.
 - `tests/test_rich_text.py` — Tests rich text behavior and regression cases.
 - `tests/test_rtl.py` — RTL is a text layout rule; source boxes and illustrations stay in place.
+- `tests/test_mirrored_layout.py` — Covers automatic reflected geometry, images, hidden-text scans, stable rerenders, review and selected repair.
 - `tests/test_scan_background.py` — Tests scan background behavior and regression cases.
 - `tests/test_span_alignment.py` — Tests span alignment behavior and regression cases.
 - `tests/test_studio.py` — Tests studio behavior and regression cases.
@@ -133,8 +138,6 @@ Start with the application files for the walkthrough. Supporting files follow. T
 - `tests/test_typography.py` — Tests typography behavior and regression cases.
 - `tests/test_ugc_benchmark.py` — Offline contract tests. No provider calls or user documents are used.
 - `tests/test_underlines.py` — Tests underlines behavior and regression cases.
-- `tests/test_vision_pipeline.py` — Tests vision pipeline behavior and regression cases.
-- `tests/test_vision_review.py` — Tests vision review behavior and regression cases.
 - `tests/web/README.md` — Explains how to run the mocked browser verification suite.
 - `tests/web/studio.spec.cjs` — Tests the browser UI with mocked APIs, covering uploads, recovery, review, and selected repair.
 
@@ -161,12 +164,6 @@ Start with the application files for the walkthrough. Supporting files follow. T
 - `benchmarks/format/balanced.py` — Build a source-balanced ForMaT collection, reusing cached PDFs.
 - `benchmarks/format/pilot.py` — Run a four-document ForMaT translation and source-only visual review.
 - `benchmarks/format/prepare.py` — Download and validate short English ForMaT source documents for local tests.
-- `benchmarks/legacy/README.md` — Documents benchmarks/legacy setup and usage.
-- `benchmarks/legacy/__init__.py` — Marks this folder as a Python package; Retired repair experiments, retained for offline regression reproduction.
-- `benchmarks/legacy/reasoning.py` — Retired text-only repair clients; the application does not import these providers.
-- `benchmarks/legacy/settings.py` — Isolated settings for historical repair benchmarks, unused by the app.
-- `benchmarks/legacy/vision.py` — Optional, bounded DeepSeek vision review through OpenRouter or DeepSeek.
-- `benchmarks/legacy/vision_repair.py` — One bounded proposal per flagged region, accepted only after local validation.
 - `benchmarks/openrouter/README.md` — Documents benchmarks/openrouter setup and usage.
 - `benchmarks/openrouter/__init__.py` — Marks this folder as a Python package; Reusable synthetic PDF generation and translation evaluation via OpenRouter.
 - `benchmarks/openrouter/cases.py` — Balanced case briefs. The model owns every layout decision.

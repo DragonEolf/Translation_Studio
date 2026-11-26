@@ -47,16 +47,15 @@ def test_novelty_translation_fits_and_renders_in_full(tmp_path):
         assert normalized(pdf[0].get_text()) == normalized(translation.text)
 
 
-def test_ocr_retains_source_when_even_eight_points_cannot_fit():
+def test_ocr_can_fit_below_eight_points_when_source_is_tiny():
     block = SimpleNamespace(
         bbox=[10, 10, 30, 20], style={"ocr": True, "size": 24, "color": 0}
     )
     result = TextFitter().fit(
         block, "A long paragraph that cannot fit. " * 50, 200, 200, [], None
     )
-    assert result["fit_status"] == "overflow"
-    assert result["bbox"] == block.bbox
-    assert result["line_breaks"] == []
+    assert result["fit_status"] == "fitted"
+    assert result["font_size"] < 8
 
 
 def test_ocr_font_ceiling_does_not_depend_on_provider_newlines():
@@ -74,3 +73,28 @@ def test_ocr_font_ceiling_does_not_depend_on_provider_newlines():
         )[0]
         sizes.append(block["style"]["size"])
     assert sizes == [24, 24]
+
+
+def test_ocr_estimate_uses_glyph_pixels_not_region_height():
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=200, height=200)
+        page.insert_text((20, 18), "small text", fontsize=4)
+        png = page.get_pixmap().tobytes("png")
+    response = {
+        "choices": [{"finish_reason": "stop"}],
+        "blocks": [{"bbox_xyxy": [10, 10, 180, 20], "text": "small text"}],
+    }
+    block = OCRReaderAgent().blocks(
+        "doc", 1, {"width": 200, "height": 200}, response, 200, 200, png
+    )[0]
+    assert block["style"]["size"] < 24.0
+
+    fitted = TextFitter().fit(
+        SimpleNamespace(bbox=[10, 10, 180, 20], style=block["style"]),
+        "tiny",
+        200,
+        200,
+        [],
+        None,
+    )
+    assert fitted["font_size"] < 10.0

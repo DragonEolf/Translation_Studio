@@ -3,6 +3,7 @@
 import pymupdf as fitz
 
 from app.config import StudioError
+from app.services.text_visibility import has_visible_text, image_backed_text
 
 
 class InspectorAgent:
@@ -21,6 +22,8 @@ class InspectorAgent:
             result = []
             for page in pdf:
                 has_text = bool(page.get_text().strip())
+                hidden_layer = image_backed_text(page)
+                visible_text = has_text and has_visible_text(page) and not hidden_layer
                 images = len(page.get_images())
                 visual_content = images or bool(page.get_drawings())
                 result.append(
@@ -36,8 +39,9 @@ class InspectorAgent:
                         )
                         / page.rect.get_area(),
                         "images": images,
+                        "hidden_text_layer": hidden_layer,
                         "extraction_method": "digital"
-                        if has_text
+                        if visible_text
                         else "ocr"
                         if visual_content
                         else "blank",

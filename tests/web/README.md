@@ -38,3 +38,6 @@ per-region results, final/previous downloads, missing provider configuration,
 lost-submission recovery and reload recovery without duplicate requests. The
 repair footer is captured in `ai-repair-and-download.png`. Model responses are
 mocked; no live AI calls run during verification.
+
+Arabic-script layout checks verify automatic mirroring without extra UI controls,
+the mobile result layout, and opposite-direction horizontal review scrolling.

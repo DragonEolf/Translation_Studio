@@ -2,7 +2,6 @@
 
 import asyncio
 import time
-from typing import Protocol
 
 import httpx
 
@@ -53,10 +52,6 @@ def validate_target(language, script):
         raise StudioError(
             "unsupported_script_for_language", "Unsupported language/script combination"
         )
-
-
-class TranslationProvider(Protocol):
-    async def translate(self, text: str, language: str, script: str) -> dict: ...
 
 
 class BodhanProvider:

@@ -327,10 +327,10 @@ class TextFitter:
             # Find the largest fitting size; zero is a search bound, never a
             # rendered font size. Rich paragraphs and cells retain a 6pt floor.
             # OCR size is only an upper estimate: paragraph newlines say nothing
-            # about physical handwriting lines. Search down to the existing 8pt
-            # OCR floor rather than 70% of that unreliable estimate.
+            # about physical handwriting lines. OCR has no readability floor:
+            # genuinely small source text may render at a genuinely tiny size.
             if block.style.get("ocr"):
-                low = min(original, 8.0)
+                low = 0.001
             elif block.style.get("rich_text") or block.style.get("table_cell"):
                 low = min(original, 6.0)
             else:

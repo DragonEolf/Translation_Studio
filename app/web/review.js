@@ -572,10 +572,17 @@
       snapshot = data;
       decisions = {};
       selected = null;
-      el("review-layout-note").hidden = !data.regroup_recommended;
-      el("review-layout-note").textContent = data.regroup_recommended
-        ? "This output used the earlier layout. Run a fresh translation in Automatic or Improve readability to rebuild paragraphs. Rendering saved line translations alone keeps their existing regions."
-        : "";
+      const layoutNotes = [];
+      if (data.regroup_recommended)
+        layoutNotes.push(
+          "This output used the earlier layout. Run a fresh translation in Automatic or Improve readability to rebuild paragraphs. Rendering saved line translations alone keeps their existing regions.",
+        );
+      if (data.pages.some((page) => page.mirror_layout))
+        layoutNotes.push(
+          "The output layout is mirrored: matching regions appear on opposite sides of the original and translated pages.",
+        );
+      el("review-layout-note").hidden = !layoutNotes.length;
+      el("review-layout-note").textContent = layoutNotes.join(" ");
       try {
         const saved = JSON.parse(sessionStorage.getItem(storageKey()));
         if (saved?.version === data.version)
@@ -688,9 +695,13 @@
       b.scrollTop =
         (a.scrollTop / Math.max(1, a.scrollHeight - a.clientHeight)) *
         (b.scrollHeight - b.clientHeight);
+      const fraction =
+        a.scrollLeft / Math.max(1, a.scrollWidth - a.clientWidth);
+      const mirrored = snapshot?.pages.find(
+        (page) => page.number === pageNumber,
+      )?.mirror_layout;
       b.scrollLeft =
-        (a.scrollLeft / Math.max(1, a.scrollWidth - a.clientWidth)) *
-        (b.scrollWidth - b.clientWidth);
+        (mirrored ? 1 - fraction : fraction) * (b.scrollWidth - b.clientWidth);
       requestAnimationFrame(() => {
         scrollLock = false;
       });

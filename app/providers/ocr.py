@@ -3,16 +3,11 @@
 import asyncio
 import base64
 import math
-from typing import Protocol
 
 import httpx
 
 from app.config import StudioError
 from app.services.timing import timed_span
-
-
-class OCRProvider(Protocol):
-    async def extract(self, png: bytes) -> dict: ...
 
 
 def _simple_polygon(polygon):

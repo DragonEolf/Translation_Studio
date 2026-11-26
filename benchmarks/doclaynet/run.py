@@ -153,7 +153,6 @@ def render_case(source, case_dir, mode, profile, fonts_dir):
         settings,
         NoNetwork(),
         fonts,
-        None,
         NoNetwork(),
     )
     document_id = "page"

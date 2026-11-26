@@ -15,6 +15,7 @@ from app.agents.translator import source_hash, validate_literals
 from app.config import StudioError
 from app.models import Block, Issue, LayoutResult, Page, Translation
 from app.services.layout_tools import fits, minimum_body_size
+from app.services.mirrored_layout import mirror_style, render_block
 from app.services.renderer import Renderer
 from app.services.rich_text import export_xliff, literal_source, literal_target, rich
 
@@ -321,6 +322,10 @@ async def repair_document(orchestrator, session, document, job, cancel):
         return "completed_with_issues"
     root = storage.path(document.id, "source.pdf").parent
     source = root / "source.pdf"
+    if session.scalar(
+        select(Page).where(Page.document_id == document.id)
+    ).metadata_json.get("mirror_layout"):
+        source = root / "mirrored-source.pdf"
     original_output = root / job.payload["output"]
     records, accepted, pages = [], {}, {}
     with TemporaryDirectory(prefix="repair-", dir=root) as directory:
@@ -364,7 +369,9 @@ async def repair_document(orchestrator, session, document, job, cancel):
                         )
                     )
                 )
-                blocks = [b for b in blocks if not b.style.get("retired")]
+                blocks = [
+                    render_block(b, page) for b in blocks if not b.style.get("retired")
+                ]
                 entries = []
                 for b in blocks:
                     t = latest(session, b.id, document.target_language, document.script)
@@ -565,7 +572,12 @@ async def repair_document(orchestrator, session, document, job, cancel):
                 session.get(Page, f"{document.id}-p{number}").dirty = False
             for identity, (b, t, entry_layout) in accepted.items():
                 stored = session.get(Block, identity)
-                stored.style = b.style
+                page = session.get(Page, f"{document.id}-p{stored.page_number}")
+                stored.style = (
+                    mirror_style(b.style, page.width)
+                    if page.metadata_json.get("mirror_layout")
+                    else b.style
+                )
                 old = latest(session, identity)
                 session.add(
                     Translation(

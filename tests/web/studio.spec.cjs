@@ -212,6 +212,9 @@ async function setup(scenario = {}) {
     if (pathname === "/v1/documents/doc/translations") {
       state.translations++;
       state.payload = route.request().postDataJSON();
+      state.mirrorLayout = ["ur", "ks", "sd-Arab"].includes(
+        state.payload.target_language,
+      );
       if (state.lostSubmission) {
         state.lostSubmission = false;
         return route.abort();
@@ -294,6 +297,7 @@ async function setup(scenario = {}) {
     }
     if (pathname === "/v1/documents/doc")
       return json({
+        mirror_layout: Boolean(state.mirrorLayout),
         status: state.partial ? "completed_with_issues" : "completed",
         latest_job: {
           id: state.translations ? "translate" : "inspect",
@@ -382,6 +386,67 @@ async function test(name, scenario, fn) {
       await page.screenshot({
         path: path.join(output, "mobile.png"),
         fullPage: true,
+      });
+    },
+  );
+  await test(
+    "Arabic-script layout is automatic without extra controls",
+    {},
+    async ({ page, state }) => {
+      await page.locator("#language").selectOption("ur");
+      assert.equal(await page.locator("#mirror-layout-option").count(), 0);
+      await start(page);
+      await completed(page);
+      assert.equal(state.mirrorLayout, true);
+      assert.equal("mirror_layout" in state.payload, false);
+      assert.equal(await page.locator("#output-mirror-layout").count(), 0);
+      assert.equal(state.translations, 1);
+      await page.setViewportSize({ width: 390, height: 1000 });
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        true,
+      );
+      await page.screenshot({
+        path: path.join(output, "mirrored-layout-mobile.png"),
+        fullPage: true,
+      });
+    },
+  );
+  await test(
+    "mirrored review explains layout and synchronizes opposite page edges",
+    {
+      review: {
+        ...reviewFixture(),
+        pages: reviewFixture().pages.map((page) => ({
+          ...page,
+          mirror_layout: true,
+        })),
+      },
+    },
+    async ({ page }) => {
+      await page.locator("#language").selectOption("ur");
+      await start(page);
+      await completed(page);
+      await page.locator("#see-issues").click();
+      await page.locator("#review-content").waitFor({ state: "visible" });
+      assert.match(
+        await page.locator("#review-layout-note").innerText(),
+        /opposite sides/,
+      );
+      await page.locator("#review-zoom").selectOption("2");
+      await page.locator("#source-scroll").evaluate((element) => {
+        element.scrollLeft = (element.scrollWidth - element.clientWidth) * 0.25;
+      });
+      await page.waitForFunction(() => {
+        const source = document.getElementById("source-scroll");
+        const translated = document.getElementById("translated-scroll");
+        const a = source.scrollLeft / (source.scrollWidth - source.clientWidth);
+        const b =
+          translated.scrollLeft /
+          (translated.scrollWidth - translated.clientWidth);
+        return Math.abs(a + b - 1) < 0.02;
       });
     },
   );
@@ -1083,13 +1148,6 @@ async function test(name, scenario, fn) {
         .locator("#apply-transliteration")
         .waitFor({ state: "visible" });
       assert.equal(state.previewPayload.request_id, state.originalPreviewId);
-    },
-  );
-  await test(
-    "legacy repair status has no UI controls",
-    { health: { vision_review_enabled: true } },
-    async ({ page }) => {
-      assert.equal(await page.locator("#vision-note").count(), 0);
     },
   );
   await test(

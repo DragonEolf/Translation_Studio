@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.config import StudioError
 from app.models import Block, Document, Issue, Job, LayoutResult, Page
 from app.orchestrator import latest
+from app.services.mirrored_layout import mirror_box
 
 
 def review_snapshot(sessions, storage, document_id):
@@ -76,7 +77,7 @@ def review_snapshot(sessions, storage, document_id):
                 by_block.setdefault(issue.block_id, []).append(entry)
             else:
                 unlocated.setdefault(issue.page_number, []).append(entry)
-        pages, regions = [], []
+        pages, regions, page_settings = [], [], {}
         with fitz.open(storage.path(document_id, "source.pdf")) as original:
             for page in session.scalars(
                 select(Page)
@@ -84,12 +85,14 @@ def review_snapshot(sessions, storage, document_id):
                 .order_by(Page.number)
             ):
                 pdf_page = original[page.number - 1]
+                page_settings[page.number] = page
                 base = f"/v1/documents/{document_id}/artifacts/"
                 pages.append(
                     {
                         "number": page.number,
                         "width": pdf_page.rect.width,
                         "height": pdf_page.rect.height,
+                        "mirror_layout": bool(page.metadata_json.get("mirror_layout")),
                         "source_preview": base + f"source-{page.number}.png"
                         if storage.path(
                             document_id, f"source-{page.number}.png"
@@ -128,6 +131,12 @@ def review_snapshot(sessions, storage, document_id):
                     if issues
                     else "clear"
                 )
+                retained_boxes = block.style.get("source_regions") or [block.bbox]
+                page = page_settings[block.page_number]
+                if page.metadata_json.get("mirror_layout"):
+                    retained_boxes = [
+                        mirror_box(box, page.width) for box in retained_boxes
+                    ]
                 regions.append(
                     {
                         "id": block.id,
@@ -138,9 +147,7 @@ def review_snapshot(sessions, storage, document_id):
                         ),
                         "translated_rects": rectangles(
                             block.page_number,
-                            [layout.bbox]
-                            if rendered
-                            else block.style.get("source_regions") or [block.bbox],
+                            [layout.bbox] if rendered else retained_boxes,
                         ),
                         "source_text": block.source_text,
                         "translated_text": translation.text if translation else None,

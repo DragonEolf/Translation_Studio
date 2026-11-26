@@ -1,5 +1,86 @@
 # Release verification — October 29, 2026
 
+## November 25: reusable blank-space allocation
+
+Added an automatic local pass for overflowing and shrunken translated regions.
+It tests the full eligible adjacent rectangle at the original font size, then
+uses bounded search if necessary. Used wrapping areas are remeasured, reserved
+with spacing, and subtracted from a shared blank pool; unused portions stay
+available to other blocks. Existing page render/check rollback covers the pass.
+
+- **367 Python tests passed**, including 13 blank-space cases covering font
+  restoration, shared reservations, cells/gutters, retained text, images, unknown
+  scan ink, RTL styled runs, allocation above/left, budgets and rollback.
+- **37 mocked browser scenarios passed** after updating layout guidance.
+- Ruff lint/formatting, pinned Prettier formatting and Git whitespace passed.
+- Seven-run synthetic timing samples: median **8.59 ms** for one overflowing
+  region on a 400×300 pt page, and **156.44 ms** for 16 cramped regions on a
+  600×800 pt page. The latter used 63 measurements and improved four regions
+  within the 64-measurement page budget. These are local examples, not universal
+  latency or recovery guarantees.
+
+No live translation, OCR or AI repair requests were made. Source documents and
+translation text are unchanged by the allocator; its rectangles and acceptance
+details are recorded in `layout-report.json`.
+
+## November 25: automatic mirroring and image-backed text correction
+
+Removed the mirror checkboxes and request overrides. Every translation and render
+now derives mirroring from the target script: native Urdu, Kashmiri and
+Arabic-script Sindhi mirror automatically; other scripts retain their arrangement.
+
+The reported overlapping/backwards output exposed image-backed visible letters
+with hidden native text, including pages with a few visible bullets. Inspection
+now detects that structure and routes the whole page through OCR without duplicate
+native blocks. Replaced OCR regions also remove the old hidden text. Previously
+misclassified digital extractions require fresh OCR rather than rendering again.
+
+- **354 Python tests passed**, including pixel comparisons between image-only
+  scans and identical pages with opacity-zero or invisible searchable text.
+- **37 mocked browser scenarios passed** with no mirroring controls.
+- Ruff lint/formatting (139 Python files), pinned Prettier formatting, Git
+  whitespace and maintained documentation link checks passed.
+- Read-only inspection confirmed that all four pages of the reported PDF now
+  select OCR. Existing source and output files were not overwritten, and no live
+  OCR or translation requests were made.
+
+## November 25: Arabic-script mirrored layout
+
+Added default mirrored page arrangement for native Urdu, Kashmiri and Sindhi,
+with initial opt-out and render-only layout toggles. Source coordinates remain
+unchanged; images retain orientation, translated text remains readable, and review
+and selected repair use the appropriate reflected geometry. Scans are experimental;
+unrecognized scan text can reverse. Stored PDF rotation is rejected before
+translation calls or layout-state changes.
+
+- **342 Python tests passed**, including seven new mirrored-layout regressions.
+- **37 mocked browser scenarios passed**, including render-only toggles and
+  opposite-direction horizontal review scrolling. Removed one remaining browser
+  assertion for the retired vision controls.
+- Ruff lint/formatting, pinned Prettier formatting, Git whitespace and maintained
+  documentation link checks passed.
+- Inspected synthetic source/output PDF renders; positions reflect correctly,
+  Urdu is readable, and an asymmetric image retains its orientation.
+
+No live translation, OCR or AI repair calls were made. Existing dependency
+deprecation warnings remain.
+
+## November 25: retired repair cleanup
+
+Removed the ignored reasoning/vision injection arguments, unused provider
+protocols, disabled per-block revise endpoint and historical repair modules.
+Removed 20 obsolete test cases for those retired paths, retaining current
+translation, rendering, review and selected-region AI repair coverage.
+
+- **335 Python tests passed**; existing dependency deprecation warnings remain.
+- Ruff lint and formatting checks passed across all 136 Python files.
+- Dependency consistency and Git whitespace checks passed.
+- Updated the DocLayNet caller, flowchart and maintained file inventories.
+
+The removed revise endpoint now returns 404 rather than its former 410 response.
+No live provider calls were made. Browser assets were unchanged; the browser
+suite was not rerun for this cleanup.
+
 ## October 31: complete repository publication
 
 The complete update includes the initial UI and real English-to-Hindi review

@@ -31,9 +31,17 @@ from app.models import (
     Translation,
 )
 from app.services import transliteration as translit
+from app.services.blank_space import BlankSpaceAllocator
 from app.services.cancellation import CancellationToken
 from app.services.cell_layout import CellLayout
 from app.services.column_flow import ColumnFlow
+from app.services.mirrored_layout import (
+    mirror_style,
+    render_block,
+    render_source,
+    validate_extraction,
+    validate_source_rotation,
+)
 from app.services.ocr_overlaps import overlap_reviews
 from app.services.paragraph_flow import ParagraphFlow
 from app.services.renderer import Renderer
@@ -46,6 +54,7 @@ from app.services.rich_text import (
     source_runs,
 )
 from app.services.table_alignment import TableAlignment
+from app.services.text_fitter import text_direction
 from app.services.timing import timed_span
 from app.services.typography import TypographyPass, diagnostics
 
@@ -84,9 +93,7 @@ def latest(session, block_id, language=None, script=None):
 
 
 class Orchestrator:
-    def __init__(
-        self, sessions, storage, settings, provider, fonts, reasoning, ocr_provider
-    ):
+    def __init__(self, sessions, storage, settings, provider, fonts, ocr_provider):
         self.sessions, self.storage, self.settings = sessions, storage, settings
         self.translator = TranslatorAgent(provider)
         self.reorganiser = ReorganiserAgent(fonts)
@@ -134,6 +141,12 @@ class Orchestrator:
                 )
                 extracted = await pdf_thread(TextReaderAgent().run, source)
                 blocks = await pdf_thread(BlockMakerAgent().run, document.id, extracted)
+                digital_pages = {
+                    item["number"]
+                    for item in metadata
+                    if item["extraction_method"] == "digital"
+                }
+                blocks = [b for b in blocks if b["page_number"] in digital_pages]
                 for issue in session.scalars(
                     select(Issue).where(
                         Issue.document_id == document.id, Issue.stage == "ocr"
@@ -159,14 +172,14 @@ class Orchestrator:
                         else:
                             response = await cancel.wait(self.ocr_provider.extract(png))
                             reader.blocks(
-                                document.id, number, item, response, width, height
+                                document.id, number, item, response, width, height, png
                             )
                             if self.settings.studio_cache_enabled:
                                 self.storage.write_json(
                                     document.id, cache.name, response
                                 )
                         ocr_blocks = reader.blocks(
-                            document.id, number, item, response, width, height
+                            document.id, number, item, response, width, height, png
                         )
                         if not ocr_blocks:
                             session.add(
@@ -250,6 +263,15 @@ class Orchestrator:
                     else "completed"
                 )
             if job.operation == "translate":
+                await pdf_thread(
+                    validate_extraction,
+                    source,
+                    list(
+                        session.scalars(
+                            select(Page).where(Page.document_id == document.id)
+                        )
+                    ),
+                )
                 for issue in session.scalars(
                     select(Issue).where(
                         Issue.document_id == document.id,
@@ -257,6 +279,14 @@ class Orchestrator:
                     )
                 ):
                     issue.resolution = "resolved"
+                mirror = (
+                    text_direction(
+                        job.payload["target_language"], job.payload["script"]
+                    )
+                    == "rtl"
+                )
+                if mirror:
+                    await pdf_thread(validate_source_rotation, source)
                 for page in session.scalars(
                     select(Page).where(Page.document_id == document.id)
                 ):
@@ -264,7 +294,9 @@ class Orchestrator:
                         **page.metadata_json,
                         "layout_mode": job.payload.get("layout_mode", "spans"),
                         "layout_policy_version": 1,
+                        "mirror_layout": mirror,
                     }
+                    page.dirty = True
                 session.commit()
                 await pdf_thread(self.refresh_geometry, document.id, True)
                 session.expire_all()
@@ -816,7 +848,6 @@ class Orchestrator:
             previous_report = {}
         with self.sessions() as session:
             document = session.get(Document, document_id)
-            source = self.storage.path(document_id, "source.pdf")
             pages = list(
                 session.scalars(
                     select(Page)
@@ -824,6 +855,20 @@ class Orchestrator:
                     .order_by(Page.number)
                 )
             )
+            mirror = text_direction(document.target_language, document.script) == "rtl"
+            for page in pages:
+                if bool(page.metadata_json.get("mirror_layout")) != mirror:
+                    page.metadata_json = {**page.metadata_json, "mirror_layout": mirror}
+                    page.dirty = True
+            session.commit()
+            all_blocks = [
+                b
+                for b in session.scalars(
+                    select(Block).where(Block.document_id == document_id)
+                )
+                if not b.style.get("retired")
+            ]
+            source = render_source(self.storage, document_id, pages, all_blocks, cancel)
             for page in pages:
                 cancel.check()
                 if self.settings.studio_cache_enabled and not page.dirty:
@@ -847,7 +892,7 @@ class Orchestrator:
                 ):
                     issue.resolution = "resolved"
                 blocks = [
-                    b
+                    render_block(b, page)
                     for b in session.scalars(
                         select(Block).where(
                             Block.document_id == document_id,
@@ -977,6 +1022,17 @@ class Orchestrator:
                         self.settings.studio_typography_max_refits,
                     ).apply(entries, page)
                 with fitz.open(source) as alignment_source:
+                    with timed_span("blank_space_allocation"):
+                        blank_space = BlankSpaceAllocator(
+                            self.reorganiser.fonts,
+                            self.settings.studio_typography_min_font_pt,
+                        ).apply(
+                            entries,
+                            blocks,
+                            page,
+                            alignment_source[page.number - 1],
+                            cancel,
+                        )
                     alignment_changes = TableAlignment(self.reorganiser.fonts).apply(
                         alignment_source[page.number - 1], entries, blocks, images
                     )
@@ -986,6 +1042,7 @@ class Orchestrator:
                     + adjusted["changed_blocks"]
                     + alignment_changes
                     + column_adjusted["changed_blocks"]
+                    + blank_space["changed_blocks"]
                 )
                 checked = before
                 accepted = False
@@ -1018,6 +1075,11 @@ class Orchestrator:
                             for key, value in snapshots[block.id].items():
                                 setattr(layout, key, value)
                         renderer.render_page(source, page.number, entries, destination)
+                blank_space["accepted"] = accepted
+                for allocation in blank_space["allocations"]:
+                    allocation["accepted"] = accepted
+                if blank_space["changed_blocks"] and not accepted:
+                    blank_space["remaining_rectangles"] = []
                 layout_report["typography"].append(
                     {"page": page.number, **adjusted, "accepted": accepted}
                 )
@@ -1085,10 +1147,12 @@ class Orchestrator:
                 layout_report["pages"].append(
                     {
                         "page": page.number,
+                        "mirror_layout": bool(page.metadata_json.get("mirror_layout")),
                         "cell_changes": cell_changes,
                         "paragraph_changes": paragraph_changes,
                         "alignment_changes": alignment_changes,
                         "column_flow": column_adjusted,
+                        "blank_space": blank_space,
                         "change_accepted": accepted,
                         "issues_before": len(before),
                         "issues_after": len(checked),
@@ -1101,6 +1165,11 @@ class Orchestrator:
                 cancel.check()
                 for issue in checked:
                     session.add(Issue(document_id=document_id, **issue))
+                if page.metadata_json.get("mirror_layout"):
+                    for block in blocks:
+                        session.get(Block, block.id).style = mirror_style(
+                            block.style, page.width
+                        )
                 cancel.check()
                 page.dirty = False
                 session.commit()

@@ -1,6 +1,6 @@
 # Translation Studio — complete project flow
 
-Verified against the current workspace implementation on 31 October 2026, including the local timing instrumentation. This describes the code as it currently works. File paths are relative to the repository root. Arrows show control/data flow; conditional paths are labelled. Each detailed chart expands part of the overview.
+Verified against the workspace implementation on 31 October 2026, including timing instrumentation; updated on 25 November 2026 to remove retired repair code and its tests. File paths are relative to the repository root. Arrows show control/data flow; conditional paths are labelled. Each detailed chart expands part of the overview.
 
 ## 1. End-to-end overview
 
@@ -15,7 +15,8 @@ flowchart TD
     STRUCT --> TR["POST /v1/documents/{id}/translations<br/>Queue translation with selected options"]
     TR --> TRANS["Regenerate source geometry; group if requested;<br/>translate and validate; commit revisions<br/>app/orchestrator.py + agents/translator.py"]
     TRANS --> TL["Optional: transliterate remaining English<br/>services/transliteration.py + providers/transliteration.py"]
-    TL --> FIT["Fit translated text and render baseline<br/>agents/reorganiser.py + services/text_fitter.py<br/>services/renderer.py"]
+    TL --> MIRROR["Automatically mirror Arabic-script targets<br/>Reflect page, cells and boxes; preserve readable text<br/>services/mirrored_layout.py"]
+    MIRROR --> FIT["Fit translated text and render baseline<br/>agents/reorganiser.py + services/text_fitter.py<br/>services/renderer.py"]
     FIT --> LOCAL["Check, improve local layout, re-render,<br/>check again; accept or roll back<br/>app/orchestrator.py"]
     LOCAL --> OUTPUT{"Any fitted translated blocks,<br/>or no active text blocks?"}
     OUTPUT -->|Yes| FINAL["Assemble final.pdf; save reports and optional XLIFF<br/>Report retained-source blocks and issues"]
@@ -70,10 +71,10 @@ flowchart TD
     VALID -->|Yes| SAVE["data/{document_id}/source.pdf<br/>Create Document, source Artifact and inspect Job"]
     SAVE --> INS["agents/inspector.py<br/>Open PDF; reject invalid, encrypted,<br/>empty or over-page-limit documents"]
     INS --> CLASS{"Classify each page"}
-    CLASS -->|Has selectable text| DIG["agents/text_reader.py<br/>Read spans, font/style, positions, reading order,<br/>ruled cells, graphics and layout barriers"]
+    CLASS -->|Visible selectable text without image-backed hidden lettering| DIG["agents/text_reader.py<br/>Read spans, font/style, positions, reading order,<br/>ruled cells, graphics and layout barriers"]
     DIG --> UNDER["services/underlines.py<br/>Associate simple drawn underlines with spans"]
     UNDER --> BLOCK["agents/block_maker.py<br/>Stable IDs, source boxes, types, styles,<br/>table-cell membership and confidence"]
-    CLASS -->|No text, has images or drawings| IMAGE["agents/ocr_reader.py: image<br/>Rasterize page, default 150 DPI"]
+    CLASS -->|Images/drawings without native text, or image-backed hidden text| IMAGE["agents/ocr_reader.py: image<br/>Rasterize page, default 150 DPI"]
     IMAGE --> CACHE{"Explicit OCR cache enabled<br/>and cached response exists?"}
     CACHE -->|Yes| READ["Read ocr-{page}-{dpi}.json"]
     CACHE -->|No| OCR["providers/ocr.py<br/>Send page PNG to Bodhan indic-ocr;<br/>strictly validate returned text and coordinates"]
@@ -89,7 +90,7 @@ flowchart TD
     PERSIST --> DONE["Inspection completed or completed_with_issues<br/>Browser can request translation"]
 ```
 
-Mixed documents choose the extraction route **per page**. A page that already has selectable text uses direct extraction; the application does not automatically OCR image regions embedded in that page. Scan tables/equations and suspected signatures may remain as original image content.
+Mixed documents choose the extraction route **per page**. Visible native text uses direct extraction. Image-backed lettering with invisible searchable text uses OCR for the page, even if some native bullets are visible; extracted native blocks are excluded from that page. Scan tables/equations and suspected signatures may remain as original image content.
 
 ## 4. Source grouping, translation and optional transliteration
 
@@ -139,7 +140,7 @@ Invalid formatting/content and provider availability are different failure paths
 
 ```mermaid
 flowchart TD
-    BEGIN["orchestrator.py: render<br/>Refresh digital geometry; iterate pages;<br/>reuse clean page only when caching is enabled"] --> SELECT["Load active blocks, matching translations,<br/>image/vector obstacles and OCR overlap flags"]
+    BEGIN["orchestrator.py: render<br/>Refresh source geometry; automatically build mirrored<br/>reference and detached geometry for Arabic script;<br/>reuse clean page only when caching is enabled"] --> SELECT["Load active blocks, matching translations,<br/>image/vector obstacles and OCR overlap flags"]
     SELECT --> FIT["agents/reorganiser.py<br/>Guard signatures, overlaps and unsupported content;<br/>resolve font/glyph support; measure fit"]
     FIT --> MEASURE["services/text_fitter.py + layout_tools.py<br/>Shape and measure actual plain/styled text;<br/>select fitting font size and optional condensed font;<br/>set fitted / overflow / unsupported / review status"]
     MEASURE --> BASE["services/renderer.py: render_page<br/>Copy original page; replace fitted regions only;<br/>retain all other source content"]
@@ -151,7 +152,8 @@ flowchart TD
     CELL --> PARA["2. services/paragraph_flow.py<br/>Share safe space between nearby body paragraphs"]
     PARA --> COLUMN["3. services/column_flow.py<br/>Bounded joint selection of paragraph scales/heights"]
     COLUMN --> TYPE["4. services/typography.py, when enabled<br/>Smooth relative shrinkage with bounded refits"]
-    TYPE --> ALIGN["5. services/table_alignment.py<br/>Restore supported source-centred table alignment"]
+    TYPE --> SPACE["5. services/blank_space.py<br/>Borrow adjacent blank rectangles; try original font size;<br/>reserve used wrapping area and split leftovers"]
+    SPACE --> ALIGN["6. services/table_alignment.py<br/>Restore supported source-centred table alignment"]
     ALIGN --> CHANGED{"Any changes proposed?"}
     CHANGED -->|No| PERSIST["Keep baseline; persist final issues,<br/>LayoutResult records and page outcomes"]
     CHANGED -->|Yes| RECHECK["Render changed page and run same checks again"]
@@ -220,7 +222,6 @@ flowchart TD
     CLI["python -m app.cli DOCUMENT_ID<br/>Optional --target or --render-only"] --> BACKUP["app/cli.py<br/>SQLite snapshot + before-repair.pdf;<br/>reject active document job"]
     BACKUP --> DIRECT["Invoke same orchestrator directly;<br/>translate or render without starting queue workers"]
     DIRECT --> RENDER
-    LEGACY["POST /v1/blocks/{id}/revise"] --> GONE["410 reasoning_disabled<br/>Legacy automatic reasoning path is disabled"]
 ```
 
 The abbreviated transliteration URLs above are under `/v1/documents/{id}`. Selective transliteration applies replacements only after preview; normal rerendering does not call translation/OCR providers. The CLI's translate operation can call Bodhan. Its `--render-only` path uses saved translations.
@@ -234,6 +235,7 @@ Paths below assume the default `STUDIO_DATA_DIR=./data`.
 | `data/studio.sqlite3` | `models/__init__.py`, API, worker, orchestrator | Documents, pages, source blocks, translation revisions, layouts, issues, jobs and artifact records. SQLite may also create journal/WAL sidecars. |
 | `data/timing-events.jsonl` | `services/timing.py`, `job_runner.py`, providers, `pdf_thread` | Content-free timing events; job payloads also keep attempt timing snapshots. |
 | `data/{id}/source.pdf` | `main.py: upload` | Original uploaded PDF. |
+| `data/{id}/mirrored-source.pdf` | `services/mirrored_layout.py` | Private reflected reference for rendering/checking/repair; original source coordinates remain in the database. |
 | `data/{id}/source-{n}.png` | `orchestrator.py: source_previews` | Source page previews. |
 | `data/{id}/structure.json` | Inspection and geometry refresh in `orchestrator.py` | Page metadata, source geometry and blocks, including original span/style references. |
 | `data/{id}/ocr-{n}-{dpi}.json` | Inspection in `orchestrator.py` | OCR response cache, only when caching is enabled. |
@@ -277,6 +279,7 @@ Every current application source/asset file is listed below. Package initializer
 | [`app/providers/transliteration.py`](../app/providers/transliteration.py) | Bodhan transliteration uses the existing Bodhan bearer key. |
 | [`app/services/__init__.py`](../app/services/__init__.py) | Package initializer; no processing stage. |
 | [`app/services/ai_repair.py`](../app/services/ai_repair.py) | Selected-region repair: stage candidates, check them, then publish with backup. |
+| [`app/services/blank_space.py`](../app/services/blank_space.py) | Bounded allocation of adjacent blank regions, original-size fitting and shared space reservations. |
 | [`app/services/cancellation.py`](../app/services/cancellation.py) | Cooperative cancellation across HTTP awaits and PDF worker threads. |
 | [`app/services/cell_layout.py`](../app/services/cell_layout.py) | Shared typography and vertical flow for related paragraphs in table cells. |
 | [`app/services/column_flow.py`](../app/services/column_flow.py) | Bounded dynamic programming for compatible paragraph layout candidates. |
@@ -284,6 +287,7 @@ Every current application source/asset file is listed below. Package initializer
 | [`app/services/job_runner.py`](../app/services/job_runner.py) | Single-process asynchronous job queue with restart recovery and cancellation. |
 | [`app/services/layout_policy.py`](../app/services/layout_policy.py) | Deterministic source-layout policy: confident continuation, otherwise anchoring. |
 | [`app/services/layout_tools.py`](../app/services/layout_tools.py) | Shared exact layout measurement for fitting, repairs and final rendering. |
+| [`app/services/mirrored_layout.py`](../app/services/mirrored_layout.py) | Reflected page reference, readable text restoration and reversible render geometry. |
 | [`app/services/ocr_notation.py`](../app/services/ocr_notation.py) | Convert supported OCR math notation without altering currency or source data. |
 | [`app/services/ocr_overlaps.py`](../app/services/ocr_overlaps.py) | Identify ambiguous small math detections overlapping a larger OCR passage. |
 | [`app/services/paragraph_flow.py`](../app/services/paragraph_flow.py) | Share geometry between nearby body paragraphs without combining translations. |
@@ -293,6 +297,7 @@ Every current application source/asset file is listed below. Package initializer
 | [`app/services/storage.py`](../app/services/storage.py) | Local per-document paths and UTF-8 JSON artifact persistence. |
 | [`app/services/table_alignment.py`](../app/services/table_alignment.py) | Preserve source-centred table cells using measured, shaped text geometry. |
 | [`app/services/text_fitter.py`](../app/services/text_fitter.py) | Resolve script fonts and measure shaped plain or styled text against PDF bounds. |
+| [`app/services/text_visibility.py`](../app/services/text_visibility.py) | Detect visible native text versus hidden searchable text backed by images. |
 | [`app/services/timing.py`](../app/services/timing.py) | Content-free job timing with UTC timestamps and monotonic durations. |
 | [`app/services/transliteration.py`](../app/services/transliteration.py) | Conservative opt-in replacements in existing translated text and rich runs. |
 | [`app/services/typography.py`](../app/services/typography.py) | Bounded local smoothing of relative font scales, never global minimum sizing. |
@@ -327,7 +332,7 @@ These files support installation, documentation, testing and evaluation; they ar
 | `fonts/` | Bundled Noto font files, manifests and third-party licenses; loaded through `FontRegistry`. |
 | `scripts/` | Font setup, manual diagnostics and retained experiments; see file inventory below and `scripts/README.md`. |
 | `tests/` | Python regressions and mocked browser tests; providers are mocked rather than called live. |
-| `benchmarks/` | DocLayNet, baseline, UGC, OpenRouter, ForMaT and historical repair suites; not invoked by the installed application. |
+| `benchmarks/` | DocLayNet, baseline, UGC, OpenRouter and ForMaT suites; not invoked by the installed application. |
 | `output/`, `artifacts/` | Generated diagnostics/evaluation artifacts; contents depend on local runs. |
 | `.venv/`, `translation_studio.egg-info/`, `__pycache__/`, `.pytest_cache/`, `.idea/` | Local environment, package metadata, caches and IDE files; not pipeline stages. |
 
@@ -364,6 +369,7 @@ tests/fixtures/ocr_novelty.json
 tests/test_ai_repair.py
 tests/test_auto_layout.py
 tests/test_batching.py
+tests/test_blank_space.py
 tests/test_cancellation.py
 tests/test_cell_layout.py
 tests/test_column_flow.py
@@ -378,6 +384,7 @@ tests/test_inline_layout_experiment.py
 tests/test_interface_api.py
 tests/test_layout_policy.py
 tests/test_manual_utilities.py
+tests/test_mirrored_layout.py
 tests/test_ocr.py
 tests/test_ocr_fitting.py
 tests/test_ocr_notation.py
@@ -398,8 +405,6 @@ tests/test_transliteration.py
 tests/test_typography.py
 tests/test_ugc_benchmark.py
 tests/test_underlines.py
-tests/test_vision_pipeline.py
-tests/test_vision_review.py
 tests/web/README.md
 tests/web/studio.spec.cjs
 ```
@@ -407,7 +412,7 @@ tests/web/studio.spec.cjs
 </details>
 
 <details>
-<summary>benchmarks/ — 43 source, guide and fixture files</summary>
+<summary>benchmarks/ — 37 source, guide and fixture files</summary>
 
 ```text
 benchmarks/README.md
@@ -431,12 +436,6 @@ benchmarks/format/README.md
 benchmarks/format/balanced.py
 benchmarks/format/pilot.py
 benchmarks/format/prepare.py
-benchmarks/legacy/README.md
-benchmarks/legacy/__init__.py
-benchmarks/legacy/reasoning.py
-benchmarks/legacy/settings.py
-benchmarks/legacy/vision.py
-benchmarks/legacy/vision_repair.py
 benchmarks/openrouter/README.md
 benchmarks/openrouter/__init__.py
 benchmarks/openrouter/cases.py

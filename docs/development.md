@@ -38,7 +38,7 @@ Node.js; the application itself still has no frontend build step.
 - `app/services/` owns local rendering, layout, review, storage, and cancellation.
 - `app/models/` owns persistent state and SQLite integrity rules.
 - `tests/` contains repeatable regressions; `scripts/` contains manual diagnostics.
-- `benchmarks/` contains optional evaluations, including isolated legacy experiments.
+- `benchmarks/` contains optional layout and translation evaluations.
 
 PyMuPDF operations in the running app must use `pdf_thread` from the orchestrator:
 its lock serializes PDF access across jobs. Provider calls stay asynchronous.

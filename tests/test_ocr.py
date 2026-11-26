@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_studio import FakeProvider, wait
 
+from app.agents.inspector import InspectorAgent
 from app.agents.ocr_reader import OCRReaderAgent
 from app.config import Settings, StudioError
 from app.main import create_app
@@ -38,6 +39,57 @@ class FakeOCR:
         self.calls += 1
         assert png.startswith(b"\x89PNG")
         return response()
+
+
+def image_backed_pdf(hidden_mode=None):
+    with fitz.open() as raster:
+        page = raster.new_page(width=300, height=200)
+        page.insert_text((40, 70), "Hello scan", fontsize=16)
+        image = page.get_pixmap().tobytes("png")
+    with fitz.open() as pdf:
+        page = pdf.new_page(width=300, height=200)
+        page.insert_image(page.rect, stream=image)
+        if hidden_mode:
+            kwargs = (
+                {"fill_opacity": 0} if hidden_mode == "opacity" else {"render_mode": 3}
+            )
+            page.insert_text((40, 70), "Hello scan", fontsize=16, **kwargs)
+        return pdf.tobytes()
+
+
+@pytest.mark.parametrize("hidden_mode", ["opacity", "invisible"])
+def test_hidden_searchable_text_uses_ocr_without_duplicate_digital_blocks(
+    tmp_path, hidden_mode
+):
+    ocr = FakeOCR()
+    app = create_app(
+        Settings(
+            _env_file=None,
+            studio_data_dir=tmp_path,
+            studio_ocr_dpi=72,
+        ),
+        FakeProvider(),
+        ocr_provider=ocr,
+    )
+    with TestClient(app) as client:
+        upload = client.post(
+            "/v1/documents",
+            files={"file": ("hidden.pdf", image_backed_pdf(hidden_mode))},
+        )
+        identity = upload.json()["document_id"]
+        assert wait(client, upload)["status"] == "completed_with_issues"
+        page = client.get(f"/v1/documents/{identity}/pages").json()[0]
+        assert page["metadata_json"]["extraction_method"] == "ocr"
+        assert page["metadata_json"]["hidden_text_layer"]
+        blocks = client.get(f"/v1/documents/{identity}/blocks").json()
+        assert len(blocks) == 1 and blocks[0]["style"]["ocr"]
+        assert ocr.calls == 1
+
+
+def test_existing_image_backed_document_is_identified_as_ocr(tmp_path):
+    path = tmp_path / "hidden.pdf"
+    path.write_bytes(image_backed_pdf("opacity"))
+    assert InspectorAgent().run(path)[0]["extraction_method"] == "ocr"
 
 
 def mixed_pdf():

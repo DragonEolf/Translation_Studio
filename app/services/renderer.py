@@ -35,6 +35,9 @@ class Renderer:
             for block, _, _ in fitted:
                 if block.style.get("ocr"):
                     background.paint(page, block)
+                    # A scan may also have an invisible searchable source layer.
+                    # Remove it from replaced regions to avoid duplicate search text.
+                    page.add_redact_annot(fitz.Rect(block.bbox), fill=False)
                 else:
                     for region in block.style.get("source_regions", [block.bbox]):
                         page.add_redact_annot(fitz.Rect(region), fill=False)

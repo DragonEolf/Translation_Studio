@@ -9,8 +9,6 @@ from app.agents.translator import protect, restore
 from app.config import Settings, StudioError
 from app.main import create_app
 from app.providers.bodhan import BodhanProvider, validate_target
-from benchmarks.legacy.reasoning import OpenRouterReasoningProvider
-from benchmarks.legacy.settings import LegacyRepairSettings
 
 
 class FakeProvider:
@@ -83,12 +81,6 @@ def test_end_to_end(tmp_path):
                 "revision"
             ]
             == 2
-        )
-        assert (
-            client.post(
-                f"/v1/blocks/{block['id']}/revise", json={"instruction": "Improve it"}
-            ).json()["error"]["code"]
-            == "reasoning_disabled"
         )
         assert (
             wait(
@@ -170,93 +162,6 @@ async def test_bodhan_retry_and_truncation():
     }
     assert result["translation"] == "hello"
     assert result["usage"] == {"total_tokens": 4}
-
-
-async def test_reasoning_provider_revises_text_only():
-    def handler(request):
-        import json
-
-        body = json.loads(request.content)
-        assert request.headers["Authorization"] == "Bearer secret"
-        assert body["temperature"] == 0
-        assert body["messages"][0]["role"] == "system"
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {"content": "Improved translation"},
-                        "finish_reason": "stop",
-                    }
-                ]
-            },
-        )
-
-    provider = OpenRouterReasoningProvider(
-        LegacyRepairSettings(_env_file=None, openrouter_api_key="secret"),
-        httpx.MockTransport(handler),
-    )
-    result = await provider.revise(
-        "Make it clearer",
-        {
-            "block": {"source_text": "Hello"},
-            "translation": {
-                "text": "Existing",
-                "target_language": "hi",
-                "script": "native",
-            },
-        },
-    )
-    assert result == "Improved translation"
-
-
-async def test_reasoning_provider_resolves_one_issue_region():
-    def handler(request):
-        import json
-
-        body = json.loads(request.content)
-        assert body["response_format"] == {"type": "json_object"}
-        user = json.loads(body["messages"][1]["content"])
-        assert user["region"]["block_id"] == "b1"
-        assert "other region" not in json.dumps(user)
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "action": "replace_text",
-                                    "text": "Corrected",
-                                    "reason": "Removed duplicate",
-                                }
-                            )
-                        },
-                        "finish_reason": "stop",
-                    }
-                ]
-            },
-        )
-
-    provider = OpenRouterReasoningProvider(
-        LegacyRepairSettings(_env_file=None, openrouter_api_key="secret"),
-        httpx.MockTransport(handler),
-    )
-    result = await provider.solve(
-        {"code": "collision", "message": "overlap"},
-        {
-            "issues": [{"code": "collision", "message": "overlap"}],
-            "block": {"id": "b1", "source_text": "Hello", "bbox": [0, 0, 10, 10]},
-            "translation": {
-                "text": "Wrong",
-                "target_language": "hi",
-                "script": "native",
-            },
-        },
-    )
-    assert result["status"] == "replace_text"
-    assert result["text"] == "Corrected"
 
 
 @pytest.mark.parametrize(

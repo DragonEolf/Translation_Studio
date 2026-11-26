@@ -12,7 +12,6 @@ generated PDFs, databases, and reports belong in ignored `data/` and `output/`.
 | [OpenRouter](openrouter/README.md) | Generate paired synthetic PDFs and evaluate translations | Paid runs require `--live`; `--dry-run` prints a plan |
 | [UGC](ugc/README.md) | Compare Hindi output against a supplied official Hindi edition | Paid runs require `--live`; requires your own PDFs |
 | [ForMaT](format/README.md) | Exploratory source collection and source-only visual judging | Preparation downloads PDFs; pilot requires `--live` |
-| [Legacy repair](legacy/README.md) | Historical repair implementations and regression reproduction | Tests use mocks; no application integration |
 
 Start with DocLayNet when investigating rendering regressions. The other suites
 answer narrower experimental questions; their automated scores are diagnostics,

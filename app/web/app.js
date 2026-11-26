@@ -169,11 +169,11 @@ function setBusy(value) {
 }
 function layoutHelp() {
   $("layout-help").textContent = {
-    auto: "Keeps independent text boxes fixed and reflows paragraphs when text and layout show a clear continuation. Dense pages may still need review.",
+    auto: "Keeps independent text anchored and reflows clear paragraph continuations. Cramped text can use nearby blank space to improve readability.",
     spans:
-      "Keeps each original box fixed; longer translations may shrink to fit.",
+      "Keeps text anchored to its original area. Longer translations can use adjacent blank space before remaining small or needing review.",
     paragraphs:
-      "Paragraph reflow is experimental; dense pages can still need smaller text or review.",
+      "Reflows formatted paragraphs and uses safe nearby blank space where needed. Dense pages can still need smaller text or review.",
   }[document.querySelector('input[name="layout_mode"]:checked').value];
 }
 function fontNote() {
@@ -461,6 +461,8 @@ async function finish() {
 }
 function failureMessage(error) {
   const messages = {
+    ocr_reinspection_required:
+      "This PDF's visible text is stored in images with a hidden text layer. Upload it again to process the visible lettering with OCR.",
     encrypted_pdf:
       "This PDF is password-protected. Save an unlocked copy, then upload it again.",
     invalid_pdf:
